@@ -9,7 +9,7 @@ LDLIBS      := $(shell pkg-config --libs sfml-graphics)
 
 all: main
 
-main: main.cpp
+main: main.cpp renderer.cpp fluid.h renderer.h
 	$(CXX) $(CXXFLAGS) $(SFML_CFLAGS) -o main main.cpp renderer.cpp $(LDLIBS)
 
 clean:
