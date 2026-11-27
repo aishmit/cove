@@ -1,16 +1,26 @@
 CXX = clang++
-CXXFLAGS = -Wall -Wextra -Wpedantic -Werror -g --std=c++20 -fsanitize=address,undefined
+WARNINGS = -Wall -Wextra -Wpedantic -Werror --std=c++20
+CXXFLAGS = $(WARNINGS) -g -fsanitize=address,undefined   # debug: catches memory bugs and UB, slow
+RELEASE_FLAGS = $(WARNINGS) -O2 -DNDEBUG                  # release: for actually watching it
 
 SFML_CFLAGS := $(patsubst -I%,-isystem %,$(shell pkg-config --cflags sfml-graphics))
 LDLIBS      := $(shell pkg-config --libs sfml-graphics)
 
-.PHONY: all clean
+SRCS = main.cpp renderer.cpp fluid.cpp
+HDRS = fluid.h renderer.h
+
+.PHONY: all release clean
 
 
 all: main
 
-main: main.cpp renderer.cpp fluid.h renderer.h
-	$(CXX) $(CXXFLAGS) $(SFML_CFLAGS) -o main main.cpp renderer.cpp $(LDLIBS)
+release: main-release
+
+main: $(SRCS) $(HDRS)
+	$(CXX) $(CXXFLAGS) $(SFML_CFLAGS) -o main $(SRCS) $(LDLIBS)
+
+main-release: $(SRCS) $(HDRS)
+	$(CXX) $(RELEASE_FLAGS) $(SFML_CFLAGS) -o main-release $(SRCS) $(LDLIBS)
 
 clean:
-	rm -f main
+	rm -rf main main-release main.dSYM

@@ -5,9 +5,9 @@
 #include "fluid.h"
 #include "renderer.h"
 
-constexpr unsigned int W = 200;
-constexpr unsigned int H = 100;
-constexpr unsigned int S = 4; // pixels per cell
+constexpr unsigned int W = 400;
+constexpr unsigned int H = 200;
+constexpr unsigned int S = 2; // pixels per cell
 constexpr unsigned int FPS = 60;
 
 int main()
@@ -18,15 +18,15 @@ int main()
     Fluid f(W, H);
     Renderer r(W, H, S);
 
-    const float cx = W / 4.0f, cy = H / 2.0f, r2 = 15.0f * 15.0f;
-    for (unsigned int y = 1; y <= H; y++)
-        for (unsigned int x = 1; x <= W; x++)
-        {
-            const float dx = static_cast<float>(x) - cx;
-            const float dy = static_cast<float>(y) - cy;
-            f.at(x, y) = std::exp(-(dx * dx + dy * dy) / r2);
-            f.u[f.IX(x, y)] = 20.0f;   // cells per second
-        }
+    f.dyeFade = 0.3f;
+
+    // Demo source: a jet of dye blowing right from the left wall, wobbling up and down
+    // so it sheds swirls. Sized relative to the grid so it looks the same at any resolution.
+    constexpr unsigned int jetX = W / 25, jetRadius = H / 25;
+    constexpr float jetSpeed = 0.3f * W;     // cells per second: crosses the grid in ~3 s
+    constexpr float wobbleSpeed = 0.25f * H; // cells per second
+    constexpr float dt = 1.0f / FPS;
+    float t = 0;
 
     // every frame:
     while (window.isOpen())
@@ -34,7 +34,17 @@ int main()
         while (const std::optional ev = window.pollEvent())
             if (ev->is<sf::Event::Closed>()) window.close();
 
-        f.step(1.0f / FPS);
+        const float wobble = wobbleSpeed * std::sin(2.0f * t);
+        for (unsigned int y = H / 2 - jetRadius; y <= H / 2 + jetRadius; y++)
+            for (unsigned int x = jetX - jetRadius; x <= jetX + jetRadius; x++)
+            {
+                f.at(x, y) = 1.0f;
+                f.u[f.IX(x, y)] = jetSpeed;
+                f.v[f.IX(x, y)] = wobble;
+            }
+
+        f.step(dt);
+        t += dt;
 
         window.clear();
         r.draw(f, window);

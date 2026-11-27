@@ -1,55 +1,48 @@
 #pragma once
-#include <algorithm>
-#include <utility>
 #include <vector>
 
+// Jos Stam, "Stable Fluids" / "Real-Time Fluid Dynamics for Games".
+// Units: one grid cell = 1 length unit, velocity in cells per second.
+//
+// Every field is (w+2) x (h+2): interior cells are 1..w, 1..h, plus a one-cell border.
+// fillBorder() is the only code that writes the border. Today it applies solid walls;
+// in the networked version it becomes the halo exchange with neighbouring tiles.
 struct Fluid
 {
+    // Which field a border fill is for: walls reflect the velocity component
+    // that points into them and copy everything else.
+    enum class Field { Scalar, U, V };
+
     unsigned int w, h;
-    std::vector<float> dye;
-    std::vector<float> dyePrev;
-    std::vector<float> u;
-    std::vector<float> v;
 
+    float viscosity = 0.0f;   // velocity diffusion, cells^2 / s
+    float diffusion = 0.0f;   // dye diffusion, cells^2 / s
+    float dyeFade   = 0.0f;   // fraction of dye lost per second
+    unsigned int iterations = 20;   // Gauss-Seidel sweeps per linear solve
 
-    Fluid(unsigned int p_w, unsigned int p_h)
-    : w(p_w), h(p_h)
-    , dye((w+2)*(h+2))
-    , dyePrev((w+2)*(h+2))
-    , u((w+2)*(h+2))
-    , v((w+2)*(h+2)) {};
+    std::vector<float> dye, dyePrev;
+    std::vector<float> u, v, uPrev, vPrev;
+    std::vector<float> p, div;   // projection scratch: pressure and divergence
+
+    Fluid(unsigned int p_w, unsigned int p_h);
 
     unsigned int IX(unsigned int x, unsigned int y) const { return y * (w+2) + x; }
 
     float& at(unsigned int x, unsigned int y) { return dye[IX(x, y)]; };
 
-    void step(float dt)
-    {
-        std::swap(dye, dyePrev);
-        advect(dye, dyePrev, dt);
-    }
+    // Advance the simulation by dt seconds. Write forces and dye into u, v, dye first.
+    void step(float dt);
 
-    void advect(std::vector<float>& dst, const std::vector<float>& src, float dt) const
-    {
-        const float maxX = w + 0.5f;
-        const float maxY = h + 0.5f;
+    // Maximum |divergence| over the interior, for testing. Projection reduces it but doesn't
+    // reach 0: the central-difference divergence used here doesn't exactly match the 5-point
+    // Laplacian the pressure solve inverts, so a small residual is expected.
+    float maxDivergence() const;
 
-        for (unsigned int y = 1; y <= h; y++)
-            for (unsigned int x = 1; x <= w; x++)
-            {
-                const float px = std::clamp(x - dt * u[IX(x, y)], 0.5f, maxX);
-                const float py = std::clamp(y - dt * v[IX(x, y)], 0.5f, maxY);
-
-                const unsigned int i0 = static_cast<unsigned int>(px);
-                const unsigned int j0 = static_cast<unsigned int>(py);
-                const unsigned int i1 = i0 + 1;
-                const unsigned int j1 = j0 + 1;
-
-                const float s1 = px - i0, s0 = 1 - s1;
-                const float t1 = py - j0, t0 = 1 - t1;
-
-                dst[IX(x, y)] = s0 * (t0 * src[IX(i0, j0)] + t1 * src[IX(i0, j1)])
-                              + s1 * (t0 * src[IX(i1, j0)] + t1 * src[IX(i1, j1)]);
-            }
-    }
+private:
+    void fillBorder(Field f, std::vector<float>& x) const;
+    void linearSolve(Field f, std::vector<float>& x, const std::vector<float>& x0, float a, float c) const;
+    void diffuse(Field f, std::vector<float>& x, const std::vector<float>& x0, float k, float dt) const;
+    void advect(Field f, std::vector<float>& dst, const std::vector<float>& src,
+                const std::vector<float>& velU, const std::vector<float>& velV, float dt) const;
+    void project();
 };
