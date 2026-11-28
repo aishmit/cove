@@ -82,11 +82,26 @@ void Fluid::linearSolve(Field f, std::vector<float>& x, const std::vector<float>
     const float invC = 1.0f / c;
     for (unsigned int k = 0; k < iterations; k++)
     {
-        for (unsigned int j = 1; j <= h; j++)
-            for (unsigned int i = 1; i <= w; i++)
-                x[IX(i, j)] = (invC*x0[IX(i, j)] + a * invC * (
-                                x[IX(i + 1, j)] + x[IX(i, j - 1)] + x[IX(i, j + 1)])
-                                + a * invC * x[IX(i - 1, j)]);
+        if (redBlack)
+        {
+            // Checkerboard: a cell's 4 neighbours are all the other colour, so every cell
+            // in one colour pass is independent of the others in that pass (no chain).
+            // The second colour then reads the first colour's fresh values.
+            for (unsigned int colour = 0; colour < 2; colour++)
+                for (unsigned int j = 1; j <= h; j++)
+                    for (unsigned int i = 1 + ((j + colour) & 1); i <= w; i += 2)
+                        x[IX(i, j)] = invC * x0[IX(i, j)] + a * invC * (
+                                        x[IX(i - 1, j)] + x[IX(i + 1, j)]
+                                      + x[IX(i, j - 1)] + x[IX(i, j + 1)]);
+        }
+        else
+        {
+            for (unsigned int j = 1; j <= h; j++)
+                for (unsigned int i = 1; i <= w; i++)
+                    x[IX(i, j)] = (invC*x0[IX(i, j)] + a * invC * (
+                                    x[IX(i + 1, j)] + x[IX(i, j - 1)] + x[IX(i, j + 1)])
+                                    + a * invC * x[IX(i - 1, j)]);
+        }
         fillBorder(f, x);
     }
 }

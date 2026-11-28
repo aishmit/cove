@@ -19,6 +19,7 @@ struct Fluid
     float diffusion = 0.0f;   // dye diffusion, cells^2 / s
     float dyeFade   = 0.0f;   // fraction of dye lost per second
     unsigned int iterations = 20;   // Gauss-Seidel sweeps per linear solve
+    bool redBlack = true;           // checkerboard update order instead of row by row
 
     std::vector<float> dye, dyePrev;
     std::vector<float> u, v, uPrev, vPrev;

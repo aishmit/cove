@@ -5,6 +5,6 @@ main
 main.dSYM
 main-release
 profile*
-mina-release.dSYM
+main-release.dSYM
 bench
 bench.dSYM
