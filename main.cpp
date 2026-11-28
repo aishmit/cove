@@ -5,14 +5,14 @@
 #include "fluid.h"
 #include "renderer.h"
 
-constexpr unsigned int W = 400;
-constexpr unsigned int H = 200;
-constexpr unsigned int S = 2; // pixels per cell
+constexpr unsigned int W = 2560;
+constexpr unsigned int H = 1440;
+constexpr unsigned int S = 1; // pixels per cell
 constexpr unsigned int FPS = 60;
 
 int main()
 {
-    sf::RenderWindow window(sf::VideoMode({W * S, H * S}), "cove");
+    sf::RenderWindow window(sf::VideoMode({W * S, H * S}), "cove", sf::State::Fullscreen);
     window.setFramerateLimit(FPS);   // matches the fixed dt below
 
     Fluid f(W, H);

@@ -84,8 +84,9 @@ void Fluid::linearSolve(Field f, std::vector<float>& x, const std::vector<float>
     {
         for (unsigned int j = 1; j <= h; j++)
             for (unsigned int i = 1; i <= w; i++)
-                x[IX(i, j)] = (x0[IX(i, j)] + a * (x[IX(i - 1, j)] + x[IX(i + 1, j)]
-                                                 + x[IX(i, j - 1)] + x[IX(i, j + 1)])) * invC;
+                x[IX(i, j)] = (invC*x0[IX(i, j)] + a * invC * (
+                                x[IX(i + 1, j)] + x[IX(i, j - 1)] + x[IX(i, j + 1)])
+                                + a * invC * x[IX(i - 1, j)]);
         fillBorder(f, x);
     }
 }

@@ -1,7 +1,7 @@
 CXX = clang++
 WARNINGS = -Wall -Wextra -Wpedantic -Werror --std=c++20
 CXXFLAGS = $(WARNINGS) -g -fsanitize=address,undefined   # debug: catches memory bugs and UB, slow
-RELEASE_FLAGS = $(WARNINGS) -O2 -DNDEBUG                  # release: for actually watching it
+RELEASE_FLAGS = $(WARNINGS) -O2 -DNDEBUG   -g               # release: for actually watching it
 
 SFML_CFLAGS := $(patsubst -I%,-isystem %,$(shell pkg-config --cflags sfml-graphics))
 LDLIBS      := $(shell pkg-config --libs sfml-graphics)
@@ -22,5 +22,9 @@ main: $(SRCS) $(HDRS)
 main-release: $(SRCS) $(HDRS)
 	$(CXX) $(RELEASE_FLAGS) $(SFML_CFLAGS) -o main-release $(SRCS) $(LDLIBS)
 
+# Headless sim benchmark: release flags, no SFML.
+bench: bench.cpp fluid.cpp fluid.h
+	$(CXX) $(RELEASE_FLAGS) -o bench bench.cpp fluid.cpp
+
 clean:
-	rm -rf main main-release main.dSYM
+	rm -rf main main-release bench *.dSYM

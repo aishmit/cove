@@ -4,3 +4,7 @@ build/
 main
 main.dSYM
 main-release
+profile*
+mina-release.dSYM
+bench
+bench.dSYM
