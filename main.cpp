@@ -5,15 +5,21 @@
 #include "fluid.h"
 #include "renderer.h"
 
-constexpr unsigned int W = 2560;
-constexpr unsigned int H = 1440;
 constexpr unsigned int S = 1; // pixels per cell
 constexpr unsigned int FPS = 60;
 
 int main()
 {
-    sf::RenderWindow window(sf::VideoMode({W * S, H * S}), "cove", sf::State::Fullscreen);
+
+    const sf::VideoMode desktop = sf::VideoMode::getDesktopMode();
+
+    sf::RenderWindow window(desktop, "cove", sf::State::Fullscreen);
     window.setFramerateLimit(FPS);   // matches the fixed dt below
+
+    const unsigned int W = desktop.size.x / S;
+    const unsigned int H = desktop.size.y / S;
+
+    std::printf("Grid: %u x %u, size: %u x %u\n", W, H, desktop.size.x, desktop.size.y);
 
     Fluid f(W, H);
     Renderer r(W, H, S);
@@ -22,10 +28,10 @@ int main()
 
     // Demo source: a jet of dye blowing right from the left wall, wobbling up and down
     // so it sheds swirls. Sized relative to the grid so it looks the same at any resolution.
-    constexpr unsigned int jetX = W / 25, jetRadius = H / 25;
-    constexpr float jetSpeed = 0.3f * W;     // cells per second: crosses the grid in ~3 s
-    constexpr float wobbleSpeed = 0.25f * H; // cells per second
-    constexpr float dt = 1.0f / FPS;
+    const unsigned int jetX = W / 25, jetRadius = H / 25;
+    const float jetSpeed = 0.3f * W;     // cells per second: crosses the grid in ~3 s
+    const float wobbleSpeed = 0.25f * H; // cells per second
+    const float dt = 1.0f / FPS;
     float t = 0;
 
     // every frame:
