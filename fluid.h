@@ -12,20 +12,26 @@ struct Fluid
     // Which field a border fill is for: walls reflect the velocity component
     // that points into them and copy everything else.
     enum class Field { Scalar, U, V };
+    enum class Solver { Jacobi, RedBlack, GaussSeidel };
 
     unsigned int w, h;
 
     float viscosity = 0.0f;   // velocity diffusion, cells^2 / s
     float diffusion = 0.0f;   // dye diffusion, cells^2 / s
     float dyeFade   = 0.0f;   // fraction of dye lost per second
-    unsigned int iterations = 20;   // Gauss-Seidel sweeps per linear solve
-    bool redBlack = true;           // checkerboard update order instead of row by row
+    unsigned int iterations = 20;   // sweeps per linear solve
 
     std::vector<float> dye, dyePrev;
     std::vector<float> u, v, uPrev, vPrev;
     std::vector<float> p, div;   // projection scratch: pressure and divergence
 
-    Fluid(unsigned int p_w, unsigned int p_h);
+    // Jacobi's second buffer. mutable: it's workspace, not part of the fluid's state,
+    // so the const linearSolve() may write it.
+    mutable std::vector<float> scratch;
+
+    Solver solver;
+
+    Fluid(unsigned int p_w, unsigned int p_h, Solver p_solver = Solver::Jacobi);
 
     unsigned int IX(unsigned int x, unsigned int y) const { return y * (w+2) + x; }
 

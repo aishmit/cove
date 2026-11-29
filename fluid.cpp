@@ -4,11 +4,13 @@
 
 #include "fluid.h"
 
-Fluid::Fluid(unsigned int p_w, unsigned int p_h)
+Fluid::Fluid(unsigned int p_w, unsigned int p_h, Solver p_solver)
 : w(p_w), h(p_h)
 , dye((w+2)*(h+2)), dyePrev((w+2)*(h+2))
 , u((w+2)*(h+2)), v((w+2)*(h+2)), uPrev((w+2)*(h+2)), vPrev((w+2)*(h+2))
 , p((w+2)*(h+2)), div((w+2)*(h+2))
+, scratch((w+2)*(h+2))
+, solver(p_solver)
 {
 }
 
@@ -82,7 +84,7 @@ void Fluid::linearSolve(Field f, std::vector<float>& x, const std::vector<float>
     const float invC = 1.0f / c;
     for (unsigned int k = 0; k < iterations; k++)
     {
-        if (redBlack)
+        if (solver == Solver::RedBlack)
         {
             // Checkerboard: a cell's 4 neighbours are all the other colour, so every cell
             // in one colour pass is independent of the others in that pass (no chain).
@@ -94,13 +96,24 @@ void Fluid::linearSolve(Field f, std::vector<float>& x, const std::vector<float>
                                         x[IX(i - 1, j)] + x[IX(i + 1, j)]
                                       + x[IX(i, j - 1)] + x[IX(i, j + 1)]);
         }
-        else
+        else if (solver == Solver::GaussSeidel)
         {
             for (unsigned int j = 1; j <= h; j++)
                 for (unsigned int i = 1; i <= w; i++)
                     x[IX(i, j)] = (invC*x0[IX(i, j)] + a * invC * (
                                     x[IX(i + 1, j)] + x[IX(i, j - 1)] + x[IX(i, j + 1)])
                                     + a * invC * x[IX(i - 1, j)]);
+        }
+        else
+        {
+            // Jacobi: read only the previous sweep (x), write the new one (scratch). No cell reads a
+            // value written in this sweep, so every cell is independent and the loop can vectorize.
+            for (unsigned int j = 1; j <= h; j++)
+                for (unsigned int i = 1; i <= w; i++)
+                    scratch[IX(i,j)] = invC * x0[IX(i, j)] + a * invC * (
+                                        x[IX(i - 1, j)] + x[IX(i + 1, j)]
+                                      + x[IX(i, j - 1)] + x[IX(i, j + 1)]);
+            std::swap(x, scratch); 
         }
         fillBorder(f, x);
     }
