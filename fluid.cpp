@@ -1,8 +1,37 @@
 #include <algorithm>
 #include <cmath>
+#include <thread>
 #include <utility>
+#include <vector>
 
 #include "fluid.h"
+
+namespace
+{
+// Runs job(first, last) on disjoint, contiguous row ranges that together cover rows 1..rows
+// exactly once, one std::thread per range, and returns when all of them have finished.
+// Each job must only write cells in its own rows. The one place threads are created: swapping
+// this for a thread pool later changes nothing at the call sites.
+template <typename Job>
+void parallelRows(unsigned int rows, const Job& job)
+{
+    const unsigned int n = std::max(1u, std::thread::hardware_concurrency());
+    const unsigned int chunk = (rows + n - 1) / n;
+
+    std::vector<std::thread> threads;
+    threads.reserve(n);
+    for (unsigned int t = 0; t < n; t++)
+    {
+        const unsigned int first = t * chunk + 1;
+        const unsigned int last = std::min(rows, (t + 1) * chunk);
+        if (first > last)
+            break;                                   // fewer rows than threads
+        threads.emplace_back([&job, first, last] { job(first, last); });
+    }
+    for (std::thread& th : threads)
+        th.join();
+}
+}
 
 Fluid::Fluid(unsigned int p_w, unsigned int p_h, unsigned int p_dyeScale, Solver p_solver)
 : w(p_w), h(p_h)
@@ -111,13 +140,17 @@ void Fluid::linearSolve(Field f, std::vector<float>& x, const std::vector<float>
         else
         {
             // Jacobi: read only the previous sweep (x), write the new one (scratch). No cell reads a
-            // value written in this sweep, so every cell is independent and the loop can vectorize.
-            for (unsigned int j = 1; j <= h; j++)
-                for (unsigned int i = 1; i <= w; i++)
-                    scratch[IX(i,j)] = invC * x0[IX(i, j)] + a * invC * (
-                                        x[IX(i - 1, j)] + x[IX(i + 1, j)]
-                                      + x[IX(i, j - 1)] + x[IX(i, j + 1)]);
-            std::swap(x, scratch); 
+            // value written in this sweep, so every cell is independent: the loop vectorizes and
+            // rows can be split across threads.
+            parallelRows(h, [&](unsigned int jFirst, unsigned int jLast)
+            {
+                for (unsigned int j = jFirst; j <= jLast; j++)
+                    for (unsigned int i = 1; i <= w; i++)
+                        scratch[IX(i, j)] = invC * x0[IX(i, j)] + a * invC * (
+                                              x[IX(i - 1, j)] + x[IX(i + 1, j)]
+                                            + x[IX(i, j - 1)] + x[IX(i, j + 1)]);
+            });
+            std::swap(x, scratch);
         }
         fillBorder(f, x);
     }
@@ -152,22 +185,25 @@ void Fluid::advectVel(Field fU, Field fV, std::vector<float>& dstU, std::vector<
     const float maxX = w + 0.5f;
     const float maxY = h + 0.5f;
 
-    for (unsigned int y = 1; y <= h; y++)
-        for (unsigned int x = 1; x <= w; x++)
-        {
-            const float px = std::clamp(x - dt * srcU[IX(x, y)], 0.5f, maxX);
-            const float py = std::clamp(y - dt * srcV[IX(x, y)], 0.5f, maxY);
+    parallelRows(h, [&](unsigned int yFirst, unsigned int yLast)
+    {
+        for (unsigned int y = yFirst; y <= yLast; y++)
+            for (unsigned int x = 1; x <= w; x++)
+            {
+                const float px = std::clamp(x - dt * srcU[IX(x, y)], 0.5f, maxX);
+                const float py = std::clamp(y - dt * srcV[IX(x, y)], 0.5f, maxY);
 
-            // px, py >= 0.5, so truncating to unsigned is floor.
-            const unsigned int i0 = static_cast<unsigned int>(px);
-            const unsigned int j0 = static_cast<unsigned int>(py);
+                // px, py >= 0.5, so truncating to unsigned is floor.
+                const unsigned int i0 = static_cast<unsigned int>(px);
+                const unsigned int j0 = static_cast<unsigned int>(py);
 
-            const float s1 = px - i0, s0 = 1 - s1;
-            const float t1 = py - j0, t0 = 1 - t1;
+                const float s1 = px - i0, s0 = 1 - s1;
+                const float t1 = py - j0, t0 = 1 - t1;
 
-            dstU[IX(x, y)] = sample(srcU, w + 2, i0, j0, s0, s1, t0, t1);
-            dstV[IX(x, y)] = sample(srcV, w + 2, i0, j0, s0, s1, t0, t1);
-        }
+                dstU[IX(x, y)] = sample(srcU, w + 2, i0, j0, s0, s1, t0, t1);
+                dstV[IX(x, y)] = sample(srcV, w + 2, i0, j0, s0, s1, t0, t1);
+            }
+    });
     fillBorder(fU, dstU);
     fillBorder(fV, dstV);
 }
@@ -186,43 +222,46 @@ void Fluid::advectDye(float dt)
     const float maxX = dw + 0.5f, maxY = dh + 0.5f;     // dye grid
     const float maxVX = w + 0.5f, maxVY = h + 0.5f;     // velocity grid
 
-    for (unsigned int y = 1; y <= dh; y++)
-        for (unsigned int x = 1; x <= dw; x++)
-        {
-            float velU, velV;
-            if (sameGrid)
+    parallelRows(dh, [&](unsigned int yFirst, unsigned int yLast)
+    {
+        for (unsigned int y = yFirst; y <= yLast; y++)
+            for (unsigned int x = 1; x <= dw; x++)
             {
-                // Dye cell (x, y) is velocity cell (x, y): read it directly. Gives exactly what
-                // the bilinear sample below would (weights 1 and 0), without 8 extra loads.
-                velU = u[IX(x, y)];
-                velV = v[IX(x, y)];
+                float velU, velV;
+                if (sameGrid)
+                {
+                    // Dye cell (x, y) is velocity cell (x, y): read it directly. Gives exactly what
+                    // the bilinear sample below would (weights 1 and 0), without 8 extra loads.
+                    velU = u[IX(x, y)];
+                    velV = v[IX(x, y)];
+                }
+                else
+                {
+                    // Dye cell centre in velocity-grid coordinates. Dye cells subdivide the velocity
+                    // interior [0.5, w+0.5], so dye cell x has its centre at 0.5 + (x - 0.5) / k.
+                    const float cx = std::clamp(0.5f + (x - 0.5f) * invK, 0.5f, maxVX);
+                    const float cy = std::clamp(0.5f + (y - 0.5f) * invK, 0.5f, maxVY);
+                    const unsigned int vi = static_cast<unsigned int>(cx);
+                    const unsigned int vj = static_cast<unsigned int>(cy);
+                    const float vs1 = cx - vi, vs0 = 1 - vs1;
+                    const float vt1 = cy - vj, vt0 = 1 - vt1;
+                    velU = sample(u, w + 2, vi, vj, vs0, vs1, vt0, vt1);
+                    velV = sample(v, w + 2, vi, vj, vs0, vs1, vt0, vt1);
+                }
+
+                // Velocity is in velocity cells per second; the dye grid's cells are k times smaller.
+                const float px = std::clamp(x - dt * k * velU, 0.5f, maxX);
+                const float py = std::clamp(y - dt * k * velV, 0.5f, maxY);
+
+                // px, py >= 0.5, so truncating to unsigned is floor.
+                const unsigned int i0 = static_cast<unsigned int>(px);
+                const unsigned int j0 = static_cast<unsigned int>(py);
+                const float s1 = px - i0, s0 = 1 - s1;
+                const float t1 = py - j0, t0 = 1 - t1;
+
+                dye[IXd(x, y)] = sample(dyePrev, dw + 2, i0, j0, s0, s1, t0, t1);
             }
-            else
-            {
-                // Dye cell centre in velocity-grid coordinates. Dye cells subdivide the velocity
-                // interior [0.5, w+0.5], so dye cell x has its centre at 0.5 + (x - 0.5) / k.
-                const float cx = std::clamp(0.5f + (x - 0.5f) * invK, 0.5f, maxVX);
-                const float cy = std::clamp(0.5f + (y - 0.5f) * invK, 0.5f, maxVY);
-                const unsigned int vi = static_cast<unsigned int>(cx);
-                const unsigned int vj = static_cast<unsigned int>(cy);
-                const float vs1 = cx - vi, vs0 = 1 - vs1;
-                const float vt1 = cy - vj, vt0 = 1 - vt1;
-                velU = sample(u, w + 2, vi, vj, vs0, vs1, vt0, vt1);
-                velV = sample(v, w + 2, vi, vj, vs0, vs1, vt0, vt1);
-            }
-
-            // Velocity is in velocity cells per second; the dye grid's cells are k times smaller.
-            const float px = std::clamp(x - dt * k * velU, 0.5f, maxX);
-            const float py = std::clamp(y - dt * k * velV, 0.5f, maxY);
-
-            // px, py >= 0.5, so truncating to unsigned is floor.
-            const unsigned int i0 = static_cast<unsigned int>(px);
-            const unsigned int j0 = static_cast<unsigned int>(py);
-            const float s1 = px - i0, s0 = 1 - s1;
-            const float t1 = py - j0, t0 = 1 - t1;
-
-            dye[IXd(x, y)] = sample(dyePrev, dw + 2, i0, j0, s0, s1, t0, t1);
-        }
+    });
     fillBorder(Field::Scalar, dye, dw, dh);
 }
 
@@ -233,23 +272,27 @@ void Fluid::advectDye(float dt)
 // What's left has no sources or sinks, so the fluid swirls instead of compressing.
 void Fluid::project()
 {
-    for (unsigned int y = 1; y <= h; y++)
-        for (unsigned int x = 1; x <= w; x++)
-        {
-            div[IX(x, y)] = -0.5f * (u[IX(x + 1, y)] - u[IX(x - 1, y)]
-                                   + v[IX(x, y + 1)] - v[IX(x, y - 1)]);
-        }
+    parallelRows(h, [&](unsigned int yFirst, unsigned int yLast)
+    {
+        for (unsigned int y = yFirst; y <= yLast; y++)
+            for (unsigned int x = 1; x <= w; x++)
+                div[IX(x, y)] = -0.5f * (u[IX(x + 1, y)] - u[IX(x - 1, y)]
+                                       + v[IX(x, y + 1)] - v[IX(x, y - 1)]);
+    });
     fillBorder(Field::Scalar, div);
     fillBorder(Field::Scalar, p);
 
     linearSolve(Field::Scalar, p, div, 1, 4);
 
-    for (unsigned int y = 1; y <= h; y++)
-        for (unsigned int x = 1; x <= w; x++)
-        {
-            u[IX(x, y)] -= 0.5f * (p[IX(x + 1, y)] - p[IX(x - 1, y)]);
-            v[IX(x, y)] -= 0.5f * (p[IX(x, y + 1)] - p[IX(x, y - 1)]);
-        }
+    parallelRows(h, [&](unsigned int yFirst, unsigned int yLast)
+    {
+        for (unsigned int y = yFirst; y <= yLast; y++)
+            for (unsigned int x = 1; x <= w; x++)
+            {
+                u[IX(x, y)] -= 0.5f * (p[IX(x + 1, y)] - p[IX(x - 1, y)]);
+                v[IX(x, y)] -= 0.5f * (p[IX(x, y + 1)] - p[IX(x, y - 1)]);
+            }
+    });
     fillBorder(Field::U, u);
     fillBorder(Field::V, v);
 }
