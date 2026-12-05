@@ -19,7 +19,7 @@ struct Fluid
     float viscosity = 0.0f;   // velocity diffusion, cells^2 / s
     float diffusion = 0.0f;   // dye diffusion, cells^2 / s
     float dyeFade   = 0.0f;   // fraction of dye lost per second
-    unsigned int iterations = 20;   // sweeps per linear solve
+    unsigned int iterations = 40;   // sweeps per linear solve
 
     std::vector<float> dye, dyePrev;
     std::vector<float> u, v, uPrev, vPrev;
@@ -51,5 +51,9 @@ private:
     void diffuse(Field f, std::vector<float>& x, const std::vector<float>& x0, float k, float dt) const;
     void advect(Field f, std::vector<float>& dst, const std::vector<float>& src,
                 const std::vector<float>& velU, const std::vector<float>& velV, float dt) const;
+    float sample(const std::vector<float>& src, unsigned int i0, unsigned int j0,
+                 float s0, float s1, float t0, float t1) const;
+    void advectVel(Field fU, Field fV, std::vector<float>& dstU, std::vector<float>& dstV,
+                   const std::vector<float>& srcU, const std::vector<float>& srcV, float dt) const;
     void project();
 };

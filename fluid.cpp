@@ -30,8 +30,7 @@ void Fluid::step(float dt)
 
     std::swap(u, uPrev);
     std::swap(v, vPrev);
-    advect(Field::U, u, uPrev, uPrev, vPrev, dt);
-    advect(Field::V, v, vPrev, uPrev, vPrev, dt);
+    advectVel(Field::U, Field::V, u, v, uPrev, vPrev, dt);
     project();
 
     // Dye: diffuse, then carry it along the final velocity.
@@ -127,6 +126,16 @@ void Fluid::diffuse(Field f, std::vector<float>& x, const std::vector<float>& x0
     linearSolve(f, x, x0, a, 1 + 4 * a);
 }
 
+// Bilinear blend of the 4 cells around a back-traced point: (i0, j0) is the cell below-left,
+// s0/s1 and t0/t1 are the x and y weights. Shared by advect() and advectVel().
+float Fluid::sample(const std::vector<float>& src, unsigned int i0, unsigned int j0,
+                    float s0, float s1, float t0, float t1) const
+{
+    const unsigned int i1 = i0 + 1, j1 = j0 + 1;
+    return s0 * (t0 * src[IX(i0, j0)] + t1 * src[IX(i0, j1)])
+         + s1 * (t0 * src[IX(i1, j0)] + t1 * src[IX(i1, j1)]);
+}
+
 // Semi-Lagrangian advection: each interior cell traces back along (velU, velV)
 // to where its fluid was dt seconds ago, and bilinearly samples src there.
 void Fluid::advect(Field f, std::vector<float>& dst, const std::vector<float>& src,
@@ -145,16 +154,42 @@ void Fluid::advect(Field f, std::vector<float>& dst, const std::vector<float>& s
             // px, py >= 0.5, so truncating to unsigned is floor.
             const unsigned int i0 = static_cast<unsigned int>(px);
             const unsigned int j0 = static_cast<unsigned int>(py);
-            const unsigned int i1 = i0 + 1;
-            const unsigned int j1 = j0 + 1;
 
             const float s1 = px - i0, s0 = 1 - s1;
             const float t1 = py - j0, t0 = 1 - t1;
 
-            dst[IX(x, y)] = s0 * (t0 * src[IX(i0, j0)] + t1 * src[IX(i0, j1)])
-                          + s1 * (t0 * src[IX(i1, j0)] + t1 * src[IX(i1, j1)]);
+            dst[IX(x, y)] = sample(src, i0, j0, s0, s1, t0, t1);
         }
     fillBorder(f, dst);
+}
+
+// Velocity advects itself, so u and v trace back through the same field: do the back-trace
+// once per cell and sample both components with the same weights, instead of two advect() calls.
+void Fluid::advectVel(Field fU, Field fV, std::vector<float>& dstU, std::vector<float>& dstV,
+                    const std::vector<float>& srcU, const std::vector<float>& srcV, float dt) const
+{
+    // Keeps i0..i1 inside 0..w+1 (and j0..j1 inside 0..h+1), border included.
+    const float maxX = w + 0.5f;
+    const float maxY = h + 0.5f;
+
+    for (unsigned int y = 1; y <= h; y++)
+        for (unsigned int x = 1; x <= w; x++)
+        {
+            const float px = std::clamp(x - dt * srcU[IX(x, y)], 0.5f, maxX);
+            const float py = std::clamp(y - dt * srcV[IX(x, y)], 0.5f, maxY);
+
+            // px, py >= 0.5, so truncating to unsigned is floor.
+            const unsigned int i0 = static_cast<unsigned int>(px);
+            const unsigned int j0 = static_cast<unsigned int>(py);
+
+            const float s1 = px - i0, s0 = 1 - s1;
+            const float t1 = py - j0, t0 = 1 - t1;
+
+            dstU[IX(x, y)] = sample(srcU, i0, j0, s0, s1, t0, t1);
+            dstV[IX(x, y)] = sample(srcV, i0, j0, s0, s1, t0, t1);
+        }
+    fillBorder(fU, dstU);
+    fillBorder(fV, dstV);
 }
 
 // Make (u, v) divergence-free (incompressible), in three steps:
