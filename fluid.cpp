@@ -4,9 +4,10 @@
 
 #include "fluid.h"
 
-Fluid::Fluid(unsigned int p_w, unsigned int p_h, Solver p_solver)
+Fluid::Fluid(unsigned int p_w, unsigned int p_h, unsigned int p_dyeScale, Solver p_solver)
 : w(p_w), h(p_h)
-, dye((w+2)*(h+2)), dyePrev((w+2)*(h+2))
+, dyeScale(p_dyeScale), dw(p_w * p_dyeScale), dh(p_h * p_dyeScale)
+, dye((dw+2)*(dh+2)), dyePrev((dw+2)*(dh+2))
 , u((w+2)*(h+2)), v((w+2)*(h+2)), uPrev((w+2)*(h+2)), vPrev((w+2)*(h+2))
 , p((w+2)*(h+2)), div((w+2)*(h+2))
 , scratch((w+2)*(h+2))
@@ -34,13 +35,14 @@ void Fluid::step(float dt)
     project();
 
     // Dye: diffuse, then carry it along the final velocity.
-    if (diffusion > 0)
+    // diffuse() runs on the velocity grid, so dye diffusion only works when both grids match.
+    if (diffusion > 0 && dyeScale == 1)
     {
         std::swap(dye, dyePrev);
         diffuse(Field::Scalar, dye, dyePrev, diffusion, dt);
     }
     std::swap(dye, dyePrev);
-    advect(Field::Scalar, dye, dyePrev, u, v, dt);
+    advectDye(dt);
 
     if (dyeFade > 0)
     {
@@ -51,10 +53,13 @@ void Fluid::step(float dt)
 
 // Solid walls. Each border cell copies its interior neighbour, except that the velocity
 // component pointing into a wall is negated, so the wall sees zero flow through it.
-void Fluid::fillBorder(Field f, std::vector<float>& x) const
+// gw x gh is the interior size of the grid x belongs to (velocity grid or dye grid).
+void Fluid::fillBorder(Field f, std::vector<float>& x, unsigned int gw, unsigned int gh) const
 {
     const float sx = (f == Field::U) ? -1.0f : 1.0f;   // left and right walls
     const float sy = (f == Field::V) ? -1.0f : 1.0f;   // top and bottom walls
+    const unsigned int w = gw, h = gh;                 // shadow the members: this grid's size
+    const auto IX = [gw](unsigned int i, unsigned int j) { return j * (gw + 2) + i; };
 
     for (unsigned int i = 1; i <= w; i++)
     {
@@ -127,40 +132,15 @@ void Fluid::diffuse(Field f, std::vector<float>& x, const std::vector<float>& x0
 }
 
 // Bilinear blend of the 4 cells around a back-traced point: (i0, j0) is the cell below-left,
-// s0/s1 and t0/t1 are the x and y weights. Shared by advect() and advectVel().
-float Fluid::sample(const std::vector<float>& src, unsigned int i0, unsigned int j0,
-                    float s0, float s1, float t0, float t1) const
+// s0/s1 and t0/t1 are the x and y weights, stride is the grid's row length (width + 2).
+// Works on either grid.
+float Fluid::sample(const std::vector<float>& src, unsigned int stride, unsigned int i0, unsigned int j0,
+                    float s0, float s1, float t0, float t1)
 {
+    const auto at = [&](unsigned int i, unsigned int j) { return src[j * stride + i]; };
     const unsigned int i1 = i0 + 1, j1 = j0 + 1;
-    return s0 * (t0 * src[IX(i0, j0)] + t1 * src[IX(i0, j1)])
-         + s1 * (t0 * src[IX(i1, j0)] + t1 * src[IX(i1, j1)]);
-}
-
-// Semi-Lagrangian advection: each interior cell traces back along (velU, velV)
-// to where its fluid was dt seconds ago, and bilinearly samples src there.
-void Fluid::advect(Field f, std::vector<float>& dst, const std::vector<float>& src,
-                   const std::vector<float>& velU, const std::vector<float>& velV, float dt) const
-{
-    // Keeps i0..i1 inside 0..w+1 (and j0..j1 inside 0..h+1), border included.
-    const float maxX = w + 0.5f;
-    const float maxY = h + 0.5f;
-
-    for (unsigned int y = 1; y <= h; y++)
-        for (unsigned int x = 1; x <= w; x++)
-        {
-            const float px = std::clamp(x - dt * velU[IX(x, y)], 0.5f, maxX);
-            const float py = std::clamp(y - dt * velV[IX(x, y)], 0.5f, maxY);
-
-            // px, py >= 0.5, so truncating to unsigned is floor.
-            const unsigned int i0 = static_cast<unsigned int>(px);
-            const unsigned int j0 = static_cast<unsigned int>(py);
-
-            const float s1 = px - i0, s0 = 1 - s1;
-            const float t1 = py - j0, t0 = 1 - t1;
-
-            dst[IX(x, y)] = sample(src, i0, j0, s0, s1, t0, t1);
-        }
-    fillBorder(f, dst);
+    return s0 * (t0 * at(i0, j0) + t1 * at(i0, j1))
+         + s1 * (t0 * at(i1, j0) + t1 * at(i1, j1));
 }
 
 // Velocity advects itself, so u and v trace back through the same field: do the back-trace
@@ -185,11 +165,53 @@ void Fluid::advectVel(Field fU, Field fV, std::vector<float>& dstU, std::vector<
             const float s1 = px - i0, s0 = 1 - s1;
             const float t1 = py - j0, t0 = 1 - t1;
 
-            dstU[IX(x, y)] = sample(srcU, i0, j0, s0, s1, t0, t1);
-            dstV[IX(x, y)] = sample(srcV, i0, j0, s0, s1, t0, t1);
+            dstU[IX(x, y)] = sample(srcU, w + 2, i0, j0, s0, s1, t0, t1);
+            dstV[IX(x, y)] = sample(srcV, w + 2, i0, j0, s0, s1, t0, t1);
         }
     fillBorder(fU, dstU);
     fillBorder(fV, dstV);
+}
+
+// Semi-Lagrangian advection of the dye, which may live on a finer grid than the velocity.
+// For each dye cell: find where its centre sits on the velocity grid, bilinearly sample (u, v)
+// there, convert to dye cells per second, trace back, and bilinearly sample dyePrev.
+// With dyeScale = 1 this is exactly the plain single-grid advection.
+void Fluid::advectDye(float dt)
+{
+    const float k = static_cast<float>(dyeScale);
+    const float invK = 1.0f / k;
+
+    // Keeps sample indices inside each grid, border included.
+    const float maxX = dw + 0.5f, maxY = dh + 0.5f;     // dye grid
+    const float maxVX = w + 0.5f, maxVY = h + 0.5f;     // velocity grid
+
+    for (unsigned int y = 1; y <= dh; y++)
+        for (unsigned int x = 1; x <= dw; x++)
+        {
+            // Dye cell centre in velocity-grid coordinates. Dye cells subdivide the velocity
+            // interior [0.5, w+0.5], so dye cell x has its centre at 0.5 + (x - 0.5) / k.
+            const float cx = std::clamp(0.5f + (x - 0.5f) * invK, 0.5f, maxVX);
+            const float cy = std::clamp(0.5f + (y - 0.5f) * invK, 0.5f, maxVY);
+            const unsigned int vi = static_cast<unsigned int>(cx);
+            const unsigned int vj = static_cast<unsigned int>(cy);
+            const float vs1 = cx - vi, vs0 = 1 - vs1;
+            const float vt1 = cy - vj, vt0 = 1 - vt1;
+            const float velU = sample(u, w + 2, vi, vj, vs0, vs1, vt0, vt1);
+            const float velV = sample(v, w + 2, vi, vj, vs0, vs1, vt0, vt1);
+
+            // Velocity is in velocity cells per second; the dye grid's cells are k times smaller.
+            const float px = std::clamp(x - dt * k * velU, 0.5f, maxX);
+            const float py = std::clamp(y - dt * k * velV, 0.5f, maxY);
+
+            // px, py >= 0.5, so truncating to unsigned is floor.
+            const unsigned int i0 = static_cast<unsigned int>(px);
+            const unsigned int j0 = static_cast<unsigned int>(py);
+            const float s1 = px - i0, s0 = 1 - s1;
+            const float t1 = py - j0, t0 = 1 - t1;
+
+            dye[IXd(x, y)] = sample(dyePrev, dw + 2, i0, j0, s0, s1, t0, t1);
+        }
+    fillBorder(Field::Scalar, dye, dw, dh);
 }
 
 // Make (u, v) divergence-free (incompressible), in three steps:
@@ -204,7 +226,6 @@ void Fluid::project()
         {
             div[IX(x, y)] = -0.5f * (u[IX(x + 1, y)] - u[IX(x - 1, y)]
                                    + v[IX(x, y + 1)] - v[IX(x, y - 1)]);
-            p[IX(x, y)] = 0;
         }
     fillBorder(Field::Scalar, div);
     fillBorder(Field::Scalar, p);
