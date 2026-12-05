@@ -180,6 +180,7 @@ void Fluid::advectDye(float dt)
 {
     const float k = static_cast<float>(dyeScale);
     const float invK = 1.0f / k;
+    const bool sameGrid = dyeScale == 1;
 
     // Keeps sample indices inside each grid, border included.
     const float maxX = dw + 0.5f, maxY = dh + 0.5f;     // dye grid
@@ -188,16 +189,27 @@ void Fluid::advectDye(float dt)
     for (unsigned int y = 1; y <= dh; y++)
         for (unsigned int x = 1; x <= dw; x++)
         {
-            // Dye cell centre in velocity-grid coordinates. Dye cells subdivide the velocity
-            // interior [0.5, w+0.5], so dye cell x has its centre at 0.5 + (x - 0.5) / k.
-            const float cx = std::clamp(0.5f + (x - 0.5f) * invK, 0.5f, maxVX);
-            const float cy = std::clamp(0.5f + (y - 0.5f) * invK, 0.5f, maxVY);
-            const unsigned int vi = static_cast<unsigned int>(cx);
-            const unsigned int vj = static_cast<unsigned int>(cy);
-            const float vs1 = cx - vi, vs0 = 1 - vs1;
-            const float vt1 = cy - vj, vt0 = 1 - vt1;
-            const float velU = sample(u, w + 2, vi, vj, vs0, vs1, vt0, vt1);
-            const float velV = sample(v, w + 2, vi, vj, vs0, vs1, vt0, vt1);
+            float velU, velV;
+            if (sameGrid)
+            {
+                // Dye cell (x, y) is velocity cell (x, y): read it directly. Gives exactly what
+                // the bilinear sample below would (weights 1 and 0), without 8 extra loads.
+                velU = u[IX(x, y)];
+                velV = v[IX(x, y)];
+            }
+            else
+            {
+                // Dye cell centre in velocity-grid coordinates. Dye cells subdivide the velocity
+                // interior [0.5, w+0.5], so dye cell x has its centre at 0.5 + (x - 0.5) / k.
+                const float cx = std::clamp(0.5f + (x - 0.5f) * invK, 0.5f, maxVX);
+                const float cy = std::clamp(0.5f + (y - 0.5f) * invK, 0.5f, maxVY);
+                const unsigned int vi = static_cast<unsigned int>(cx);
+                const unsigned int vj = static_cast<unsigned int>(cy);
+                const float vs1 = cx - vi, vs0 = 1 - vs1;
+                const float vt1 = cy - vj, vt0 = 1 - vt1;
+                velU = sample(u, w + 2, vi, vj, vs0, vs1, vt0, vt1);
+                velV = sample(v, w + 2, vi, vj, vs0, vs1, vt0, vt1);
+            }
 
             // Velocity is in velocity cells per second; the dye grid's cells are k times smaller.
             const float px = std::clamp(x - dt * k * velU, 0.5f, maxX);
