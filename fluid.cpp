@@ -299,6 +299,47 @@ void Fluid::project()
     fillBorder(Field::V, v);
 }
 
+namespace
+{
+template <typename Apply>
+void splat(unsigned int gw, unsigned int gh, float x, float y, float r, const Apply& apply)
+{
+    const float reach = 2.0f * r;
+    const int i0 = std::max(1, static_cast<int>(std::floor(x - reach)));
+    const int i1 = std::min(static_cast<int>(gw), static_cast<int>(std::ceil(x + reach)));
+    const int j0 = std::max(1, static_cast<int>(std::floor(y - reach)));
+    const int j1 = std::min(static_cast<int>(gh), static_cast<int>(std::ceil(y + reach)));
+    const float invR2 = 1.0f / (r * r);
+
+    for (int j = j0; j <= j1; j++)
+        for (int i = i0; i <= i1; i++)
+        {
+            const float dx = i - x, dy = j - y;
+            const float d2 = dx * dx + dy * dy;
+            if (d2 <= reach * reach)
+                apply(static_cast<unsigned int>(i), static_cast<unsigned int>(j), std::exp(-d2 * invR2));
+        }
+}
+}
+
+void Fluid::pushVelocity(float x, float y, float vx, float vy, float radius)
+{
+    splat(w, h, x, y, radius, [&](unsigned int i, unsigned int j, float weight)
+    {
+        u[IX(i, j)] += (vx - u[IX(i, j)]) * weight;
+        v[IX(i, j)] += (vy - v[IX(i, j)]) * weight;
+    });
+}
+
+void Fluid::addDye(float x, float y, float amount, float radius)
+{
+    splat(dw, dh, x, y, radius, [&](unsigned int i, unsigned int j, float weight)
+    {
+        float& d = dye[IXd(i, j)];
+        d = std::min(1.0f, d + amount * weight);
+    });
+}
+
 float Fluid::maxDivergence() const
 {
     float m = 0;

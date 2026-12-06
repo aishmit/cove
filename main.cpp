@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -13,6 +14,7 @@ constexpr unsigned int FPS = 60;
 
 // Usage: ./main-release [--arrows]
 //   --arrows   overlay arrows showing the velocity field's direction
+// Drag with the left mouse button to stir the fluid and add dye.
 int main(int argc, char** argv)
 {
     bool showArrows = false;
@@ -44,14 +46,16 @@ int main(int argc, char** argv)
 
     f.dyeFade = 0.3f;
 
-    // Demo source: a jet of dye blowing right from the left wall, wobbling up and down
-    // so it sheds swirls. Sized relative to the velocity grid so it looks the same at any
-    // resolution; dye is set on every dye cell inside the same area.
-    const unsigned int jetX = W / 25, jetRadius = H / 25;
-    const float jetSpeed = 0.3f * W;     // cells per second: crosses the grid in ~3 s
-    const float wobbleSpeed = 0.25f * H; // cells per second
     const float dt = 1.0f / FPS;
-    float t = 0;
+
+    // Mouse input: drag with the left button to push the fluid and paint dye. Sizes are relative to
+    // the screen so it feels the same at any resolution.
+    const float pixelsPerCell = float(S * K);              // screen pixels per velocity cell
+    const float brush = 0.015f * H;                        // brush radius, velocity cells
+    const float maxSpeed = 1.5f * W;                       // cells/s: caps wild flicks
+    const float dyeAmount = 0.6f;                          // dye added at the brush centre, per splat
+    sf::Vector2f lastMouse;                                // screen pixels
+    bool dragging = false;
 
     // every frame:
     while (window.isOpen())
@@ -59,19 +63,36 @@ int main(int argc, char** argv)
         while (const std::optional ev = window.pollEvent())
             if (ev->is<sf::Event::Closed>()) window.close();
 
-        const float wobble = wobbleSpeed * std::sin(2.0f * t);
-        for (unsigned int y = H / 2 - jetRadius; y <= H / 2 + jetRadius; y++)
-            for (unsigned int x = jetX - jetRadius; x <= jetX + jetRadius; x++)
+        if (window.hasFocus() && sf::Mouse::isButtonPressed(sf::Mouse::Button::Left))
+        {
+            const sf::Vector2f now(sf::Mouse::getPosition(window));
+            const sf::Vector2f from = dragging ? lastMouse : now;   // first frame of a drag: no motion
+            const sf::Vector2f delta = now - from;                  // pixels moved this frame
+
+            // Mouse velocity in velocity cells per second, capped.
+            sf::Vector2f vel = delta / (dt * pixelsPerCell);
+            if (const float speed = vel.length(); speed > maxSpeed)
+                vel *= maxSpeed / speed;
+
+            // A fast drag moves many cells per frame: splat every half brush radius along the path,
+            // so it leaves a continuous stroke instead of dots.
+            const float pathCells = delta.length() / pixelsPerCell;
+            const int splats = std::max(1, static_cast<int>(std::ceil(pathCells / (0.5f * brush))));
+            for (int k = 1; k <= splats; k++)
             {
-                f.u[f.IX(x, y)] = jetSpeed;
-                f.v[f.IX(x, y)] = wobble;
-                for (unsigned int sy = 0; sy < K; sy++)          // the K x K dye cells
-                    for (unsigned int sx = 0; sx < K; sx++)      // inside velocity cell (x, y)
-                        f.at((x - 1) * K + 1 + sx, (y - 1) * K + 1 + sy) = 1.0f;
+                const sf::Vector2f p = from + delta * (float(k) / float(splats));
+                // Pixel -> grid position: cell i covers pixels [(i-1)c, ic), so its centre (= i) is at
+                // pixel (i - 0.5)c, i.e. grid position = pixel / c + 0.5.
+                f.pushVelocity(p.x / pixelsPerCell + 0.5f, p.y / pixelsPerCell + 0.5f, vel.x, vel.y, brush);
+                f.addDye(p.x / float(S) + 0.5f, p.y / float(S) + 0.5f, dyeAmount, brush * K);
             }
+            lastMouse = now;
+            dragging = true;
+        }
+        else
+            dragging = false;
 
         f.step(dt);
-        t += dt;
 
         window.clear();
         r.draw(f, window);

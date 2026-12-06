@@ -47,8 +47,12 @@ struct Fluid
 
     float& at(unsigned int x, unsigned int y) { return dye[IXd(x, y)]; };   // dye grid coordinates
 
-    // Advance the simulation by dt seconds. Write forces and dye into u, v, dye first.
     void step(float dt);
+
+    // Mouse/brush input: soft splats (exp(-d^2/r^2), cut off at 2r). pushVelocity steers velocity toward
+    // (vx, vy), so overlapping splats can't stack; addDye adds dye, capped at 1. Positions in grid cells.
+    void pushVelocity(float x, float y, float vx, float vy, float radius);
+    void addDye(float x, float y, float amount, float radius);
 
     // Maximum |divergence| over the interior, for testing. Projection reduces it but doesn't
     // reach 0: the central-difference divergence used here doesn't exactly match the 5-point
