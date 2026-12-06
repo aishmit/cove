@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <vector>
 #include "threadpool.h"
 
@@ -50,9 +51,14 @@ struct Fluid
     void step(float dt);
 
     // Mouse/brush input: soft splats (exp(-d^2/r^2), cut off at 2r). pushVelocity steers velocity toward
-    // (vx, vy), so overlapping splats can't stack; addDye adds dye, capped at 1. Positions in grid cells.
-    void pushVelocity(float x, float y, float vx, float vy, float radius);
+    // (vx, vy), so overlapping splats can't stack; strength (0..1] scales how hard it steers.
+    // addDye adds dye, capped at 1. Positions in grid cells.
+    void pushVelocity(float x, float y, float vx, float vy, float radius, float strength = 1.0f);
     void addDye(float x, float y, float amount, float radius);
+
+    // Runs job(first, last) over velocity-grid rows 1..h on the fluid's thread pool, for passes
+    // outside the solver (e.g. ambient forces). The job must only write its own rows.
+    void forVelocityRows(const std::function<void(unsigned int, unsigned int)>& job) const;
 
     // Maximum |divergence| over the interior, for testing. Projection reduces it but doesn't
     // reach 0: the central-difference divergence used here doesn't exactly match the 5-point

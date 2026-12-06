@@ -5,6 +5,7 @@
 
 #include <SFML/Graphics.hpp>
 
+#include "ambient.h"
 #include "fluid.h"
 #include "renderer.h"
 
@@ -44,9 +45,14 @@ int main(int argc, char** argv)
     std::printf("Screen %u x %u, dye grid %u x %u, velocity grid %u x %u\n",
                 desktop.size.x, desktop.size.y, f.dw, f.dh, W, H);
 
-    f.dyeFade = 0.3f;
+    f.dyeFade = 0.03f;   // trails last ~30 s; the stirrers keep adding dye
+
+    // Self-running motion: slow drift plus wandering stirrers. Fixed seed = same motion every run.
+    Ambient ambient(f, 1);
+    ambient.prime(f);   // start already full of dye and moving
 
     const float dt = 1.0f / FPS;
+    float t = 0;
 
     // Mouse input: drag with the left button to push the fluid and paint dye. Sizes are relative to
     // the screen so it feels the same at any resolution.
@@ -62,6 +68,8 @@ int main(int argc, char** argv)
     {
         while (const std::optional ev = window.pollEvent())
             if (ev->is<sf::Event::Closed>()) window.close();
+
+        ambient.apply(f, t, dt);   // first, so the mouse wins where it's pushing
 
         if (window.hasFocus() && sf::Mouse::isButtonPressed(sf::Mouse::Button::Left))
         {
@@ -93,6 +101,7 @@ int main(int argc, char** argv)
             dragging = false;
 
         f.step(dt);
+        t += dt;
 
         window.clear();
         r.draw(f, window);

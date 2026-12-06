@@ -322,13 +322,19 @@ void splat(unsigned int gw, unsigned int gh, float x, float y, float r, const Ap
 }
 }
 
-void Fluid::pushVelocity(float x, float y, float vx, float vy, float radius)
+void Fluid::pushVelocity(float x, float y, float vx, float vy, float radius, float strength)
 {
     splat(w, h, x, y, radius, [&](unsigned int i, unsigned int j, float weight)
     {
-        u[IX(i, j)] += (vx - u[IX(i, j)]) * weight;
-        v[IX(i, j)] += (vy - v[IX(i, j)]) * weight;
+        const float k = weight * strength;
+        u[IX(i, j)] += (vx - u[IX(i, j)]) * k;
+        v[IX(i, j)] += (vy - v[IX(i, j)]) * k;
     });
+}
+
+void Fluid::forVelocityRows(const std::function<void(unsigned int, unsigned int)>& job) const
+{
+    threadpool.parallelize(h, batchRows(h), job);
 }
 
 void Fluid::addDye(float x, float y, float amount, float radius)
