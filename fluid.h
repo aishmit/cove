@@ -1,5 +1,6 @@
 #pragma once
 #include <vector>
+#include "threadpool.h"
 
 // Jos Stam, "Stable Fluids" / "Real-Time Fluid Dynamics for Games".
 // Units: one grid cell = 1 length unit, velocity in cells per second.
@@ -55,6 +56,9 @@ struct Fluid
     float maxDivergence() const;
 
 private:
+    // Created once with the Fluid; workers sleep between jobs. mutable: like scratch, it's machinery,
+    // not fluid state, so const solver passes may use it. Makes Fluid non-copyable.
+    mutable ThreadPool threadpool;
     void fillBorder(Field f, std::vector<float>& x) const { fillBorder(f, x, w, h); }
     void fillBorder(Field f, std::vector<float>& x, unsigned int gw, unsigned int gh) const;
     void linearSolve(Field f, std::vector<float>& x, const std::vector<float>& x0, float a, float c) const;

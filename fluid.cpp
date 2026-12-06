@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -8,28 +9,28 @@
 
 namespace
 {
-// Runs job(first, last) on disjoint, contiguous row ranges that together cover rows 1..rows
-// exactly once, one std::thread per range, and returns when all of them have finished.
-// Each job must only write cells in its own rows. The one place threads are created: swapping
-// this for a thread pool later changes nothing at the call sites.
-template <typename Job>
-void parallelRows(unsigned int rows, const Job& job)
+unsigned int threadCount()
 {
-    const unsigned int n = std::max(1u, std::thread::hardware_concurrency());
-    const unsigned int chunk = (rows + n - 1) / n;
-
-    std::vector<std::thread> threads;
-    threads.reserve(n);
-    for (unsigned int t = 0; t < n; t++)
+    static const unsigned int n = []
     {
-        const unsigned int first = t * chunk + 1;
-        const unsigned int last = std::min(rows, (t + 1) * chunk);
-        if (first > last)
-            break;                                   // fewer rows than threads
-        threads.emplace_back([&job, first, last] { job(first, last); });
-    }
-    for (std::thread& th : threads)
-        th.join();
+        if (const char* env = std::getenv("COVE_THREADS"))
+            if (const int v = std::atoi(env); v > 0)
+                return static_cast<unsigned int>(v);
+        return std::max(1u, std::thread::hardware_concurrency());
+    }();
+    return n;
+}
+
+unsigned int batchRows(unsigned int rows)
+{
+    static const int env = []
+    {
+        const char* e = std::getenv("COVE_BATCH");
+        return e ? std::atoi(e) : 0;
+    }();
+    if (env > 0)
+        return static_cast<unsigned int>(env);
+    return std::max(1u, rows / (threadCount() * 6));
 }
 }
 
@@ -41,6 +42,7 @@ Fluid::Fluid(unsigned int p_w, unsigned int p_h, unsigned int p_dyeScale, Solver
 , p((w+2)*(h+2)), div((w+2)*(h+2))
 , scratch((w+2)*(h+2))
 , solver(p_solver)
+, threadpool(threadCount())
 {
 }
 
@@ -142,7 +144,7 @@ void Fluid::linearSolve(Field f, std::vector<float>& x, const std::vector<float>
             // Jacobi: read only the previous sweep (x), write the new one (scratch). No cell reads a
             // value written in this sweep, so every cell is independent: the loop vectorizes and
             // rows can be split across threads.
-            parallelRows(h, [&](unsigned int jFirst, unsigned int jLast)
+            threadpool.parallelize(h, batchRows(h), [&](unsigned int jFirst, unsigned int jLast)
             {
                 for (unsigned int j = jFirst; j <= jLast; j++)
                     for (unsigned int i = 1; i <= w; i++)
@@ -185,7 +187,7 @@ void Fluid::advectVel(Field fU, Field fV, std::vector<float>& dstU, std::vector<
     const float maxX = w + 0.5f;
     const float maxY = h + 0.5f;
 
-    parallelRows(h, [&](unsigned int yFirst, unsigned int yLast)
+    threadpool.parallelize(h, batchRows(h), [&](unsigned int yFirst, unsigned int yLast)
     {
         for (unsigned int y = yFirst; y <= yLast; y++)
             for (unsigned int x = 1; x <= w; x++)
@@ -222,7 +224,7 @@ void Fluid::advectDye(float dt)
     const float maxX = dw + 0.5f, maxY = dh + 0.5f;     // dye grid
     const float maxVX = w + 0.5f, maxVY = h + 0.5f;     // velocity grid
 
-    parallelRows(dh, [&](unsigned int yFirst, unsigned int yLast)
+    threadpool.parallelize(dh, batchRows(dh), [&](unsigned int yFirst, unsigned int yLast)
     {
         for (unsigned int y = yFirst; y <= yLast; y++)
             for (unsigned int x = 1; x <= dw; x++)
@@ -272,7 +274,7 @@ void Fluid::advectDye(float dt)
 // What's left has no sources or sinks, so the fluid swirls instead of compressing.
 void Fluid::project()
 {
-    parallelRows(h, [&](unsigned int yFirst, unsigned int yLast)
+    threadpool.parallelize(h, batchRows(h), [&](unsigned int yFirst, unsigned int yLast)
     {
         for (unsigned int y = yFirst; y <= yLast; y++)
             for (unsigned int x = 1; x <= w; x++)
@@ -284,7 +286,7 @@ void Fluid::project()
 
     linearSolve(Field::Scalar, p, div, 1, 4);
 
-    parallelRows(h, [&](unsigned int yFirst, unsigned int yLast)
+    threadpool.parallelize(h, batchRows(h), [&](unsigned int yFirst, unsigned int yLast)
     {
         for (unsigned int y = yFirst; y <= yLast; y++)
             for (unsigned int x = 1; x <= w; x++)
