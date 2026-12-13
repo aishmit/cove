@@ -341,6 +341,22 @@ void Fluid::pushVelocity(float x, float y, float vx, float vy, float radius, flo
     });
 }
 
+void Fluid::velocityAt(float x, float y, float& vx, float& vy) const
+{
+    x = std::clamp(x, 0.5f, w + 0.5f);
+    y = std::clamp(y, 0.5f, h + 0.5f);
+    const unsigned int i0 = std::min(w, static_cast<unsigned int>(x));
+    const unsigned int j0 = std::min(h, static_cast<unsigned int>(y));
+    const float tx = x - i0, ty = y - j0;
+    const auto lerp2 = [&](const std::vector<float>& f)
+    {
+        return (1 - ty) * ((1 - tx) * f[IX(i0, j0)]     + tx * f[IX(i0 + 1, j0)])
+             +      ty  * ((1 - tx) * f[IX(i0, j0 + 1)] + tx * f[IX(i0 + 1, j0 + 1)]);
+    };
+    vx = lerp2(u);
+    vy = lerp2(v);
+}
+
 void Fluid::forVelocityRows(const std::function<void(unsigned int, unsigned int)>& job) const
 {
     threadpool.parallelize(h, batchRows(h), job);
@@ -350,8 +366,10 @@ void Fluid::addDye(float x, float y, float amount, float radius)
 {
     splat(threadpool, dw, dh, x, y, radius, [&](unsigned int i, unsigned int j, float weight)
     {
+        // Fill the remaining headroom: never passes 1, and repeated splats ease toward it instead of
+        // clamping into a flat plateau.
         float& d = dye[IXd(i, j)];
-        d = std::min(1.0f, d + amount * weight);
+        d += std::min(1.0f, amount * weight) * (1.0f - d);
     });
 }
 

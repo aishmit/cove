@@ -5,7 +5,6 @@
 
 #include <SFML/Graphics.hpp>
 
-#include "ambient.h"
 #include "fluid.h"
 #include "renderer.h"
 
@@ -45,26 +44,31 @@ int main(int argc, char** argv)
     std::printf("Screen %u x %u, dye grid %u x %u, velocity grid %u x %u\n",
                 desktop.size.x, desktop.size.y, f.dw, f.dh, W, H);
 
-    f.dyeFade = 0.03f;   // old dye fades (~3%/s); Ambient tops the level back up with fresh ink drops
-
-    // Self-running motion: slow drift plus wandering stirrers. Fixed seed = same motion every run.
-    Ambient ambient(f, 1);
-    ambient.prime(f);   // start already full of dye and moving
+    f.dyeFade = 0.003f;   // old dye fades (~3%/s)
+    f.viscosity = 8.0f;  // cells^2/s: smooths velocity, damps swirls (0 = none)
 
     const float dt = 1.0f / FPS;
-    float t = 0;
 
-    // Mouse input: drag with the left button to push the fluid and paint dye. Sizes are relative to
-    // the screen so it feels the same at any resolution.
+    // Mouse input: pressing the left button drops a blob of dye under the cursor and grabs it. Releasing
+    // lets go: the blob keeps the velocity it had and the flow takes over. Sizes are relative to the
+    // screen so it feels the same at any resolution.
+    //
+    // The grip holds the blob, not the cursor. Projection takes back part of any push (the fluid ahead has
+    // to be moved aside), so a blob steered to the mouse's velocity moves slower than the mouse and gets
+    // left behind. Instead the blob's position is tracked (it rides the flow, like the dye), and the fluid
+    // there is steered to mouseVel + (cursor - blob) / catchUp: follow the mouse, plus close any gap.
     const float pixelsPerCell = float(S * K);              // screen pixels per velocity cell
-    // Tuned to blend with the ambient drift: a wide, gentle nudge capped at a few times the drift speed
-    // makes a strong current rather than a thin, fast stripe (whose shear rolls up into vortices).
-    const float brush = 0.04f * H;                         // brush radius, velocity cells
-    const float maxSpeed = 6.0f * ambient.driftSpeed;      // cells/s: caps flicks
-    const float mouseStrength = 0.25f;                     // how hard the mouse steers the flow (0..1)
-    const float dyeAmount = 0.6f;                          // dye added at the brush centre, per splat
+    const float gripRadius = 0.05f * H;                    // region carried with the mouse, velocity cells
+    const float blobRadius = 0.7f * gripRadius;            // dye blob: inside the grip, so it all moves
+    const float blobAmount = 0.9f;                         // dye at the blob's centre
+    const float grip = 0.8f;                               // how firmly the grip holds the flow (0..1)
+    const float maxSpeed = 0.5f * std::max(W, H);         // cells/s: caps flicks
+    const float mouseSmoothing = 0.06f;                    // seconds: evens out jittery mouse samples
+    const float catchUp = 0.08f;                           // seconds to close the blob-to-cursor gap
+    sf::Vector2f blob;                                     // grabbed blob's centre, velocity-grid cells
     sf::Vector2f lastMouse;                                // screen pixels
-    bool dragging = false;
+    sf::Vector2f mouseVel;                                 // smoothed, velocity cells per second
+    bool holding = false;
 
     // every frame:
     while (window.isOpen())
@@ -72,39 +76,48 @@ int main(int argc, char** argv)
         while (const std::optional ev = window.pollEvent())
             if (ev->is<sf::Event::Closed>()) window.close();
 
-        ambient.apply(f, t, dt);   // first, so the mouse wins where it's pushing
-
         if (window.hasFocus() && sf::Mouse::isButtonPressed(sf::Mouse::Button::Left))
         {
             const sf::Vector2f now(sf::Mouse::getPosition(window));
-            const sf::Vector2f from = dragging ? lastMouse : now;   // first frame of a drag: no motion
-            const sf::Vector2f delta = now - from;                  // pixels moved this frame
+            // Pixel -> grid position: cell i covers pixels [(i-1)c, ic), so its centre (= i) is at
+            // pixel (i - 0.5)c, i.e. grid position = pixel / c + 0.5.
+            const float gx = now.x / pixelsPerCell + 0.5f, gy = now.y / pixelsPerCell + 0.5f;
 
-            // Mouse velocity in velocity cells per second, capped.
-            sf::Vector2f vel = delta / (dt * pixelsPerCell);
-            if (const float speed = vel.length(); speed > maxSpeed)
-                vel *= maxSpeed / speed;
-
-            // A fast drag moves many cells per frame: splat every half brush radius along the path,
-            // so it leaves a continuous stroke instead of dots.
-            const float pathCells = delta.length() / pixelsPerCell;
-            const int splats = std::max(1, static_cast<int>(std::ceil(pathCells / (0.5f * brush))));
-            for (int k = 1; k <= splats; k++)
+            if (!holding)
             {
-                const sf::Vector2f p = from + delta * (float(k) / float(splats));
-                // Pixel -> grid position: cell i covers pixels [(i-1)c, ic), so its centre (= i) is at
-                // pixel (i - 0.5)c, i.e. grid position = pixel / c + 0.5.
-                f.pushVelocity(p.x / pixelsPerCell + 0.5f, p.y / pixelsPerCell + 0.5f, vel.x, vel.y, brush, mouseStrength);
-                f.addDye(p.x / float(S) + 0.5f, p.y / float(S) + 0.5f, dyeAmount, brush * K);
+                // New grab: one blob of dye under the cursor.
+                f.addDye(now.x / float(S) + 0.5f, now.y / float(S) + 0.5f, blobAmount, blobRadius * K);
+                blob = {gx, gy};
+                mouseVel = {0, 0};
             }
+            else
+            {
+                // Mouse velocity in velocity cells per second, smoothed and capped.
+                const sf::Vector2f raw = (now - lastMouse) / (dt * pixelsPerCell);
+                mouseVel += (raw - mouseVel) * (1.0f - std::exp(-dt / mouseSmoothing));
+                if (const float speed = mouseVel.length(); speed > maxSpeed)
+                    mouseVel *= maxSpeed / speed;
+            }
+
+            sf::Vector2f target = mouseVel + (sf::Vector2f(gx, gy) - blob) / catchUp;
+            if (const float speed = target.length(); speed > maxSpeed)
+                target *= maxSpeed / speed;
+            f.pushVelocity(blob.x, blob.y, target.x, target.y, gripRadius, grip);
             lastMouse = now;
-            dragging = true;
+            holding = true;
         }
         else
-            dragging = false;
+            holding = false;
 
         f.step(dt);
-        t += dt;
+
+        if (holding)
+        {
+            // The blob rides the flow: move its tracked centre by the velocity there.
+            float bu, bv;
+            f.velocityAt(blob.x, blob.y, bu, bv);
+            blob += sf::Vector2f(bu, bv) * dt;
+        }
 
         window.clear();
         r.draw(f, window);
