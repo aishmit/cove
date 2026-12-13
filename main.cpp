@@ -5,6 +5,7 @@
 
 #include <SFML/Graphics.hpp>
 
+#include "ambient.h"
 #include "fluid.h"
 #include "renderer.h"
 
@@ -47,7 +48,12 @@ int main(int argc, char** argv)
     f.dyeFade = 0.003f;   // old dye fades (~3%/s)
     f.viscosity = 8.0f;  // cells^2/s: smooths velocity, damps swirls (0 = none)
 
+    // Self-running motion: random velocity gusts. Fixed seed = same motion every run.
+    Ambient ambient(f, 1);
+    ambient.prime(f);   // start already moving
+
     const float dt = 1.0f / FPS;
+    float t = 0;
 
     // Mouse input: pressing the left button drops a blob of dye under the cursor and grabs it. Releasing
     // lets go: the blob keeps the velocity it had and the flow takes over. Sizes are relative to the
@@ -62,7 +68,7 @@ int main(int argc, char** argv)
     const float blobRadius = 0.7f * gripRadius;            // dye blob: inside the grip, so it all moves
     const float blobAmount = 0.9f;                         // dye at the blob's centre
     const float grip = 0.8f;                               // how firmly the grip holds the flow (0..1)
-    const float maxSpeed = 0.5f * std::max(W, H);         // cells/s: caps flicks
+    const float maxSpeed = 0.18f * std::max(W, H);         // cells/s: caps flicks
     const float mouseSmoothing = 0.06f;                    // seconds: evens out jittery mouse samples
     const float catchUp = 0.08f;                           // seconds to close the blob-to-cursor gap
     sf::Vector2f blob;                                     // grabbed blob's centre, velocity-grid cells
@@ -75,6 +81,8 @@ int main(int argc, char** argv)
     {
         while (const std::optional ev = window.pollEvent())
             if (ev->is<sf::Event::Closed>()) window.close();
+
+        ambient.apply(f, t, dt);   // first, so the mouse grip wins where it's holding
 
         if (window.hasFocus() && sf::Mouse::isButtonPressed(sf::Mouse::Button::Left))
         {
@@ -110,6 +118,7 @@ int main(int argc, char** argv)
             holding = false;
 
         f.step(dt);
+        t += dt;
 
         if (holding)
         {
