@@ -302,29 +302,38 @@ void Fluid::project()
 namespace
 {
 template <typename Apply>
-void splat(unsigned int gw, unsigned int gh, float x, float y, float r, const Apply& apply)
+// Rows of the splat are split across the thread pool: each row only writes its own cells, and big
+// splats (huge ambient stirrers) touch hundreds of thousands of cells.
+void splat(ThreadPool& pool, unsigned int gw, unsigned int gh, float x, float y, float r, const Apply& apply)
 {
     const float reach = 2.0f * r;
     const int i0 = std::max(1, static_cast<int>(std::floor(x - reach)));
     const int i1 = std::min(static_cast<int>(gw), static_cast<int>(std::ceil(x + reach)));
     const int j0 = std::max(1, static_cast<int>(std::floor(y - reach)));
     const int j1 = std::min(static_cast<int>(gh), static_cast<int>(std::ceil(y + reach)));
+    if (i0 > i1 || j0 > j1)
+        return;                                        // entirely off the grid
     const float invR2 = 1.0f / (r * r);
+    const unsigned int rows = static_cast<unsigned int>(j1 - j0 + 1);
 
-    for (int j = j0; j <= j1; j++)
-        for (int i = i0; i <= i1; i++)
-        {
-            const float dx = i - x, dy = j - y;
-            const float d2 = dx * dx + dy * dy;
-            if (d2 <= reach * reach)
-                apply(static_cast<unsigned int>(i), static_cast<unsigned int>(j), std::exp(-d2 * invR2));
-        }
+    // parallelize hands out rows 1..rows; row n of the splat is grid row j0 + n - 1.
+    pool.parallelize(rows, batchRows(rows), [&](unsigned int first, unsigned int last)
+    {
+        for (int j = j0 + static_cast<int>(first) - 1; j <= j0 + static_cast<int>(last) - 1; j++)
+            for (int i = i0; i <= i1; i++)
+            {
+                const float dx = i - x, dy = j - y;
+                const float d2 = dx * dx + dy * dy;
+                if (d2 <= reach * reach)
+                    apply(static_cast<unsigned int>(i), static_cast<unsigned int>(j), std::exp(-d2 * invR2));
+            }
+    });
 }
 }
 
 void Fluid::pushVelocity(float x, float y, float vx, float vy, float radius, float strength)
 {
-    splat(w, h, x, y, radius, [&](unsigned int i, unsigned int j, float weight)
+    splat(threadpool, w, h, x, y, radius, [&](unsigned int i, unsigned int j, float weight)
     {
         const float k = weight * strength;
         u[IX(i, j)] += (vx - u[IX(i, j)]) * k;
@@ -339,7 +348,7 @@ void Fluid::forVelocityRows(const std::function<void(unsigned int, unsigned int)
 
 void Fluid::addDye(float x, float y, float amount, float radius)
 {
-    splat(dw, dh, x, y, radius, [&](unsigned int i, unsigned int j, float weight)
+    splat(threadpool, dw, dh, x, y, radius, [&](unsigned int i, unsigned int j, float weight)
     {
         float& d = dye[IXd(i, j)];
         d = std::min(1.0f, d + amount * weight);

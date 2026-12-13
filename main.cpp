@@ -45,7 +45,7 @@ int main(int argc, char** argv)
     std::printf("Screen %u x %u, dye grid %u x %u, velocity grid %u x %u\n",
                 desktop.size.x, desktop.size.y, f.dw, f.dh, W, H);
 
-    f.dyeFade = 0.03f;   // trails last ~30 s; the stirrers keep adding dye
+    f.dyeFade = 0.03f;   // old dye fades (~3%/s); Ambient tops the level back up with fresh ink drops
 
     // Self-running motion: slow drift plus wandering stirrers. Fixed seed = same motion every run.
     Ambient ambient(f, 1);
@@ -57,8 +57,11 @@ int main(int argc, char** argv)
     // Mouse input: drag with the left button to push the fluid and paint dye. Sizes are relative to
     // the screen so it feels the same at any resolution.
     const float pixelsPerCell = float(S * K);              // screen pixels per velocity cell
-    const float brush = 0.015f * H;                        // brush radius, velocity cells
-    const float maxSpeed = 1.5f * W;                       // cells/s: caps wild flicks
+    // Tuned to blend with the ambient drift: a wide, gentle nudge capped at a few times the drift speed
+    // makes a strong current rather than a thin, fast stripe (whose shear rolls up into vortices).
+    const float brush = 0.04f * H;                         // brush radius, velocity cells
+    const float maxSpeed = 6.0f * ambient.driftSpeed;      // cells/s: caps flicks
+    const float mouseStrength = 0.25f;                     // how hard the mouse steers the flow (0..1)
     const float dyeAmount = 0.6f;                          // dye added at the brush centre, per splat
     sf::Vector2f lastMouse;                                // screen pixels
     bool dragging = false;
@@ -91,7 +94,7 @@ int main(int argc, char** argv)
                 const sf::Vector2f p = from + delta * (float(k) / float(splats));
                 // Pixel -> grid position: cell i covers pixels [(i-1)c, ic), so its centre (= i) is at
                 // pixel (i - 0.5)c, i.e. grid position = pixel / c + 0.5.
-                f.pushVelocity(p.x / pixelsPerCell + 0.5f, p.y / pixelsPerCell + 0.5f, vel.x, vel.y, brush);
+                f.pushVelocity(p.x / pixelsPerCell + 0.5f, p.y / pixelsPerCell + 0.5f, vel.x, vel.y, brush, mouseStrength);
                 f.addDye(p.x / float(S) + 0.5f, p.y / float(S) + 0.5f, dyeAmount, brush * K);
             }
             lastMouse = now;
